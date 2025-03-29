@@ -1,6 +1,6 @@
 # Go Reverse Proxy 
 
-This project is a basic reverse proxy built using the Go standard library. 
+A localhost version of a dynamic reverse proxy in Go built using the standard library. 
 
 ## Features
 
