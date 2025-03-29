@@ -57,7 +57,7 @@ func registerWithProxy() error {
 	payload := map[string]interface{}{
 		"name":     "server_two",
 		"base_url": "http://localhost:2200",
-		"routes":   []string{"/s1"},
+		"routes":   []string{"/s2"},
 	}
 
 	jsonPayload, err := json.Marshal(payload)
