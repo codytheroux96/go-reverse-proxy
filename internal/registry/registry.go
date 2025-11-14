@@ -3,6 +3,7 @@ package registry
 import (
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 )
@@ -61,4 +62,36 @@ func (r *Registry) ListRegistered() []Server {
 	}
 
 	return servers
+}
+
+// ServersForPath returns the longest matching prefix and all servers that handle that prefix
+func (r *Registry) ServersForPath(requestPath string) (string, []Server) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	longestPrefix := ""
+	var matchingServers []Server
+
+	// First pass: find the longest matching prefix
+	for _, server := range r.servers {
+		for _, prefix := range server.Prefixes {
+			if strings.HasPrefix(requestPath, prefix) && len(prefix) > len(longestPrefix) {
+				longestPrefix = prefix
+			}
+		}
+	}
+
+	// Second pass: collect all servers that match the longest prefix
+	if longestPrefix != "" {
+		for _, server := range r.servers {
+			for _, prefix := range server.Prefixes {
+				if prefix == longestPrefix {
+					matchingServers = append(matchingServers, server)
+					break // Don't add the same server multiple times
+				}
+			}
+		}
+	}
+
+	return longestPrefix, matchingServers
 }

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"os"
@@ -21,12 +22,20 @@ type Application struct {
 	config struct {
 		Limiter RateLimiterConfig
 	}
-	Client   *http.Client
-	Registry *registry.Registry
+	Client         *http.Client
+	Registry       *registry.Registry
+	HealthMonitor  *HealthMonitor
+	CircuitBreaker *CircuitBreakerManager
+	Router         *ResilientRouter
+	ctx            context.Context
+	cancelFunc     context.CancelFunc
 }
 
 func NewApplication() *Application {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
+	registry := registry.NewRegistry(logger)
+
+	ctx, cancel := context.WithCancel(context.Background())
 
 	app := &Application{
 		Logger: logger,
@@ -34,8 +43,14 @@ func NewApplication() *Application {
 		Client: &http.Client{
 			Timeout: 10 * time.Second,
 		},
-		Registry: registry.NewRegistry(logger),
+		Registry:       registry,
+		HealthMonitor:  NewHealthMonitor(registry, logger),
+		CircuitBreaker: NewCircuitBreakerManager(logger),
+		ctx:            ctx,
+		cancelFunc:     cancel,
 	}
+
+	app.Router = NewResilientRouter(app)
 
 	go app.Cache.Cleanup(app, 15*time.Second)
 
@@ -46,6 +61,22 @@ func NewApplication() *Application {
 	}
 
 	return app
+}
+
+func (app *Application) Start() {
+	app.Logger.Info("starting application components")
+
+	go func() {
+		app.HealthMonitor.Start(app.ctx)
+	}()
+}
+
+func (app *Application) Shutdown() {
+	app.Logger.Info("shutting down application")
+
+	app.cancelFunc()
+
+	app.HealthMonitor.Stop()
 }
 
 func (app *Application) LogRequest(r *http.Request) {

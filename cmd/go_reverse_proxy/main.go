@@ -3,6 +3,8 @@ package main
 import (
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/codytheroux96/go-reverse-proxy/internal/app"
@@ -20,22 +22,26 @@ func redirectHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func main() {
-	app := app.NewApplication()
-	app.Logger.Info("MESSAGE FROM MAIN SERVER: APPLICATION IS RUNNING!!!")
+	application := app.NewApplication()
+	application.Logger.Info("MESSAGE FROM MAIN SERVER: APPLICATION IS RUNNING!!!")
+
+	application.Start()
 
 	proxyServer := &http.Server{
 		Addr:         ":8443",
-		Handler:      app.RateLimit(app.Routes()),
+		Handler:      application.RateLimit(application.Routes()),
 		IdleTimeout:  time.Minute,
 		ReadTimeout:  10 * time.Second,
 		WriteTimeout: 30 * time.Second,
 	}
 
 	go func() {
+		application.Logger.Info("Starting test server one on :4200")
 		server_one.Serve()
 	}()
 
 	go func() {
+		application.Logger.Info("Starting test server two on :2200")
 		server_two.Serve()
 	}()
 
@@ -45,15 +51,26 @@ func main() {
 	}
 
 	go func() {
+		application.Logger.Info("Starting redirect server on :8080")
 		if err := redirectServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			app.Logger.Error("Redirect server failed", "error", err)
+			application.Logger.Error("Redirect server failed", "error", err)
 		}
 	}()
 
+	sigChan := make(chan os.Signal, 1)
+	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
+
+	go func() {
+		<-sigChan
+		application.Logger.Info("Shutdown signal received, gracefully shutting down...")
+		application.Shutdown()
+		os.Exit(0)
+	}()
+
+	application.Logger.Info("Starting reverse proxy server on :8443")
 	if err := proxyServer.ListenAndServeTLS("cert/cert.pem", "cert/key.pem"); err != nil {
-		app.Logger.Error(err.Error())
+		application.Logger.Error("Proxy server failed", "error", err)
+		application.Shutdown()
 		os.Exit(1)
 	}
-
-	select {}
 }

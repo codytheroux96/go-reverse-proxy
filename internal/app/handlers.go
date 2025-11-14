@@ -28,67 +28,30 @@ func (app *Application) HandleGetRequest(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	backendURL, err := app.determineBackendURL(path)
+	backend, err := app.Router.ResolveBackend(path)
 	if err != nil {
-		http.Error(w, "invalid backend path", http.StatusNotFound)
-		return
-	}
-
-	maxRetries := 3
-	backoffTimes := []time.Duration{100 * time.Millisecond, 500 * time.Millisecond, 2 * time.Second}
-
-	var resp *http.Response
-	var finalErr error
-
-	for attempt := 1; attempt <= maxRetries; attempt++ {
-		app.Logger.Info("Forwarding GET request", "url", backendURL, "attempt", attempt)
-
-		req, err := http.NewRequest(http.MethodGet, backendURL, nil)
-		if err != nil {
-			app.Logger.Error("Failed to create GET request", "error", err)
-			http.Error(w, "internal error", http.StatusInternalServerError)
-			return
-		}
-
-		for key, values := range r.Header {
-			for _, value := range values {
-				req.Header.Add(key, value)
-			}
-		}
-
-		resp, finalErr = app.Client.Do(req)
-		if finalErr != nil {
-			app.Logger.Warn("Request failed", "url", backendURL, "error", finalErr, "attempt", attempt)
-			if attempt < maxRetries {
-				time.Sleep(backoffTimes[attempt-1])
-			}
-			continue
-		}
-
-		if resp.StatusCode >= 500 && resp.StatusCode <= 504 {
-			app.Logger.Warn("Server error from backend", "status", resp.StatusCode, "attempt", attempt)
-			if attempt < maxRetries {
-				resp.Body.Close()
-				time.Sleep(backoffTimes[attempt-1])
-				continue
-			}
-		}
-
-		break
-	}
-
-	if finalErr != nil {
-		app.Logger.Error("Final failure on GET request", "url", backendURL, "error", finalErr)
+		app.Logger.Warn("backend resolution failed", "path", path, "error", err)
 		http.Error(w, "Service Unavailable", http.StatusServiceUnavailable)
 		return
 	}
 
-	if resp == nil || resp.StatusCode >= 500 {
-		app.Logger.Error("Final failure - bad backend status", "url", backendURL, "status", resp.StatusCode)
+	resp, err := app.performRequest(http.MethodGet, backend.TargetURL, r, nil)
+	if err != nil {
+		app.CircuitBreaker.OnFailure(backend.Server.Name)
+		app.Logger.Error("GET request failed", "server", backend.Server.Name, "url", backend.TargetURL, "error", err)
 		http.Error(w, "Service Unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	defer resp.Body.Close()
+
+	if resp.StatusCode >= 500 && resp.StatusCode <= 599 {
+		app.CircuitBreaker.OnFailure(backend.Server.Name)
+		app.Logger.Warn("server error from backend", "server", backend.Server.Name, "status", resp.StatusCode)
+	} else {
+		app.CircuitBreaker.OnSuccess(backend.Server.Name)
+	}
+
+	app.CircuitBreaker.OnRequestComplete(backend.Server.Name)
 
 	for key, values := range resp.Header {
 		for _, value := range values {
@@ -105,19 +68,23 @@ func (app *Application) HandleGetRequest(w http.ResponseWriter, r *http.Request)
 
 	w.WriteHeader(resp.StatusCode)
 	w.Write(bodyBytes)
-	app.Logger.Info("request succeeded")
+
+	app.Logger.Info("GET request completed",
+		"server", backend.Server.Name,
+		"status", resp.StatusCode,
+		"path", path)
 
 	if resp.StatusCode == http.StatusOK {
 		app.Cache.Store(path, bodyBytes)
-		app.Logger.Info("Response cached", "path", path)
+		app.Logger.Debug("Response cached", "path", path)
 	}
-
 }
 
 func (app *Application) HandlePostRequest(w http.ResponseWriter, r *http.Request) {
-	backendURL, err := app.determineBackendURL(r.URL.Path)
+	backend, err := app.Router.ResolveBackend(r.URL.Path)
 	if err != nil {
-		http.Error(w, "invalid backend path", http.StatusNotFound)
+		app.Logger.Warn("backend resolution failed", "path", r.URL.Path, "error", err)
+		http.Error(w, "Service Unavailable", http.StatusServiceUnavailable)
 		return
 	}
 
@@ -129,61 +96,23 @@ func (app *Application) HandlePostRequest(w http.ResponseWriter, r *http.Request
 	}
 	defer r.Body.Close()
 
-	maxRetries := 3
-	backoffTimes := []time.Duration{100 * time.Millisecond, 500 * time.Millisecond, 2 * time.Second}
-
-	var resp *http.Response
-	var finalErr error
-
-	for attempt := 1; attempt <= maxRetries; attempt++ {
-		bodyReader := bytes.NewReader(bodyBytes)
-
-		req, err := http.NewRequest(http.MethodPost, backendURL, bodyReader)
-		if err != nil {
-			app.Logger.Error("failed to create POST request", "error", err)
-			http.Error(w, "failed to create request", http.StatusInternalServerError)
-			return
-		}
-
-		for key, values := range r.Header {
-			for _, value := range values {
-				req.Header.Add(key, value)
-			}
-		}
-
-		resp, finalErr = app.Client.Do(req)
-		if finalErr != nil {
-			app.Logger.Warn("Request failed", "url", backendURL, "error", finalErr, "attempt", attempt)
-			if attempt < maxRetries {
-				time.Sleep(backoffTimes[attempt-1])
-			}
-			continue
-		}
-
-		if resp.StatusCode >= 500 && resp.StatusCode <= 504 {
-			app.Logger.Warn("Server error from backend", "status", resp.StatusCode, "attempt", attempt)
-			if attempt < maxRetries {
-				resp.Body.Close()
-				time.Sleep(backoffTimes[attempt-1])
-				continue
-			}
-		}
-
-		break
-	}
-
-	if finalErr != nil {
-		app.Logger.Error("POST request failed - no response received", "url", backendURL, "error", finalErr)
-		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
-		return
-	}
-
-	if resp == nil || resp.StatusCode >= 500 {
-		app.Logger.Error("Final failure - bad backend status", "url", backendURL, "status", resp.StatusCode)
+	resp, err := app.performRequest(http.MethodPost, backend.TargetURL, r, bodyBytes)
+	if err != nil {
+		app.CircuitBreaker.OnFailure(backend.Server.Name)
+		app.Logger.Error("POST request failed", "server", backend.Server.Name, "url", backend.TargetURL, "error", err)
 		http.Error(w, "Service Unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	defer resp.Body.Close()
+
+	if resp.StatusCode >= 500 && resp.StatusCode <= 599 {
+		app.CircuitBreaker.OnFailure(backend.Server.Name)
+		app.Logger.Warn("server error from backend", "server", backend.Server.Name, "status", resp.StatusCode)
+	} else {
+		app.CircuitBreaker.OnSuccess(backend.Server.Name)
+	}
+
+	app.CircuitBreaker.OnRequestComplete(backend.Server.Name)
 
 	for key, values := range resp.Header {
 		for _, value := range values {
@@ -195,5 +124,62 @@ func (app *Application) HandlePostRequest(w http.ResponseWriter, r *http.Request
 	if _, err := io.Copy(w, resp.Body); err != nil {
 		app.Logger.Error("failed to copy response body", "error", err)
 	}
-	app.Logger.Info("request succeeded")
+
+	app.Logger.Info("POST request completed",
+		"server", backend.Server.Name,
+		"status", resp.StatusCode,
+		"path", r.URL.Path)
+}
+
+func (app *Application) performRequest(method, url string, originalReq *http.Request, body []byte) (*http.Response, error) {
+	maxRetries := 3
+	backoffTimes := []time.Duration{100 * time.Millisecond, 500 * time.Millisecond, 2 * time.Second}
+
+	var resp *http.Response
+	var err error
+
+	for attempt := 1; attempt <= maxRetries; attempt++ {
+		var reqBody io.Reader
+		if body != nil {
+			reqBody = bytes.NewReader(body)
+		}
+
+		req, createErr := http.NewRequest(method, url, reqBody)
+		if createErr != nil {
+			app.Logger.Error("Failed to create request", "method", method, "url", url, "error", createErr)
+			return nil, createErr
+		}
+
+		for key, values := range originalReq.Header {
+			for _, value := range values {
+				req.Header.Add(key, value)
+			}
+		}
+
+		app.Logger.Debug("Forwarding request",
+			"method", method,
+			"url", url,
+			"attempt", attempt)
+
+		resp, err = app.Client.Do(req)
+		if err != nil {
+			app.Logger.Warn("Request failed", "url", url, "error", err, "attempt", attempt)
+			if attempt < maxRetries {
+				time.Sleep(backoffTimes[attempt-1])
+				continue
+			}
+			return nil, err
+		}
+
+		if resp.StatusCode >= 500 && resp.StatusCode <= 504 && attempt < maxRetries {
+			app.Logger.Warn("Server error from backend", "status", resp.StatusCode, "attempt", attempt)
+			resp.Body.Close()
+			time.Sleep(backoffTimes[attempt-1])
+			continue
+		}
+
+		break
+	}
+
+	return resp, err
 }
