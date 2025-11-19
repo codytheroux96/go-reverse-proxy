@@ -35,11 +35,16 @@ func NewApplication() *Application {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
 	registry := registry.NewRegistry(logger)
 
+	// Create context for the application lifecycle
 	ctx, cancel := context.WithCancel(context.Background())
+
+	// Configure cache with TTL and byte capacity
+	cacheTTL := 30 * time.Second
+	cacheMaxBytes := 10 * 1024 * 1024 // 10 MB cache capacity
 
 	app := &Application{
 		Logger: logger,
-		Cache:  NewResponseCache(30*time.Second, logger),
+		Cache:  NewResponseCache(cacheTTL, cacheMaxBytes, logger),
 		Client: &http.Client{
 			Timeout: 10 * time.Second,
 		},
