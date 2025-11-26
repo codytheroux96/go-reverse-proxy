@@ -64,8 +64,25 @@ func (r *Registry) ListRegistered() []Server {
 	return servers
 }
 
+// GetServers returns all registered servers (for interface compatibility)
+func (r *Registry) GetServers() ([]Server, error) {
+	return r.ListRegistered(), nil
+}
+
+// GetServer returns a specific server by name (for interface compatibility)
+func (r *Registry) GetServer(name string) (*Server, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	if server, exists := r.servers[name]; exists {
+		return &server, nil
+	}
+
+	return nil, fmt.Errorf("server '%s' not found", name)
+}
+
 // ServersForPath returns the longest matching prefix and all servers that handle that prefix
-func (r *Registry) ServersForPath(requestPath string) (string, []Server) {
+func (r *Registry) ServersForPath(requestPath string) (string, []Server, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
@@ -93,5 +110,5 @@ func (r *Registry) ServersForPath(requestPath string) (string, []Server) {
 		}
 	}
 
-	return longestPrefix, matchingServers
+	return longestPrefix, matchingServers, len(matchingServers) > 0
 }

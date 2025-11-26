@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"net/http"
 	"os"
 	"os/signal"
@@ -22,7 +23,21 @@ func redirectHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func main() {
-	application := app.NewApplication()
+	// Try PostgreSQL first, fallback to in-memory
+	databaseURL := os.Getenv("DATABASE_URL")
+	if databaseURL == "" {
+		databaseURL = "postgres://postgres@localhost/reverse_proxy?sslmode=disable"
+	}
+
+	application, err := app.NewApplicationWithPostgreSQL(databaseURL)
+	if err != nil {
+		// Fallback to in-memory registry
+		fmt.Printf("PostgreSQL connection failed, using in-memory registry: %v\n", err)
+		application = app.NewApplicationWithInMemoryRegistry()
+	} else {
+		fmt.Println("Using PostgreSQL-backed registry")
+	}
+
 	application.Logger.Info("MESSAGE FROM MAIN SERVER: APPLICATION IS RUNNING!!!")
 
 	application.Start()

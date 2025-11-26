@@ -33,8 +33,8 @@ type BackendInfo struct {
 // ResolveBackend finds a healthy backend for the given request path
 func (rr *ResilientRouter) ResolveBackend(requestPath string) (*BackendInfo, error) {
 	// 1) Find longest prefix match and candidate servers
-	prefix, candidates := rr.app.Registry.ServersForPath(requestPath)
-	if prefix == "" || len(candidates) == 0 {
+	prefix, candidates, found := rr.app.Registry.ServersForPath(requestPath)
+	if prefix == "" || !found || len(candidates) == 0 {
 		rr.app.Logger.Debug("no route found", "path", requestPath)
 		return nil, fmt.Errorf("no_route")
 	}

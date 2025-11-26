@@ -27,7 +27,7 @@ type HealthStatus struct {
 
 // HealthMonitor manages health checking for all registered backends
 type HealthMonitor struct {
-	registry  *registry.Registry
+	registry  RegistryInterface
 	healthMap map[string]*HealthStatus
 	mu        sync.RWMutex
 	logger    *slog.Logger
@@ -37,7 +37,7 @@ type HealthMonitor struct {
 }
 
 // NewHealthMonitor creates a new health monitor instance
-func NewHealthMonitor(reg *registry.Registry, logger *slog.Logger) *HealthMonitor {
+func NewHealthMonitor(reg RegistryInterface, logger *slog.Logger) *HealthMonitor {
 	return &HealthMonitor{
 		registry:  reg,
 		healthMap: make(map[string]*HealthStatus),
@@ -58,19 +58,18 @@ func (hm *HealthMonitor) Start(ctx context.Context) {
 	defer ticker.Stop()
 	defer close(hm.stopped)
 
-	// Initial health check
-	hm.checkAllServers(ctx)
-
 	for {
 		select {
-		case <-ticker.C:
-			hm.checkAllServers(ctx)
+		case <-ctx.Done():
+			hm.logger.Info("health monitor stopped due to context cancellation")
+			return
 		case <-hm.stopCh:
 			hm.logger.Info("health monitor stopped")
 			return
-		case <-ctx.Done():
-			hm.logger.Info("health monitor context cancelled")
-			return
+		case <-ticker.C:
+			if hm.registry != nil {
+				hm.checkAllServers(ctx)
+			}
 		}
 	}
 }
@@ -83,7 +82,12 @@ func (hm *HealthMonitor) Stop() {
 
 // checkAllServers performs health checks on all registered servers
 func (hm *HealthMonitor) checkAllServers(ctx context.Context) {
-	servers := hm.registry.ListRegistered()
+	servers, err := hm.registry.GetServers()
+	if err != nil {
+		hm.logger.Error("failed to get servers for health check", "error", err)
+		return
+	}
+	
 	if len(servers) == 0 {
 		return
 	}

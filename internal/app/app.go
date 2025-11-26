@@ -10,6 +10,18 @@ import (
 	"github.com/codytheroux96/go-reverse-proxy/internal/registry"
 )
 
+// RegistryInterface defines what a registry must implement
+type RegistryInterface interface {
+	Register(server registry.Server) error
+	Deregister(name string) error
+	GetServers() ([]registry.Server, error)
+	GetServer(name string) (*registry.Server, error)
+	ServersForPath(path string) (string, []registry.Server, bool)
+	HandleRegister(w http.ResponseWriter, r *http.Request)
+	HandleDeregister(w http.ResponseWriter, r *http.Request)
+	HandleRegistryList(w http.ResponseWriter, r *http.Request)
+}
+
 type RateLimiterConfig struct {
 	enabled bool
 	rps     float64
@@ -23,7 +35,7 @@ type Application struct {
 		Limiter RateLimiterConfig
 	}
 	Client         *http.Client
-	Registry       *registry.Registry
+	Registry       RegistryInterface
 	HealthMonitor  *HealthMonitor
 	CircuitBreaker *CircuitBreakerManager
 	Router         *ResilientRouter
@@ -32,8 +44,25 @@ type Application struct {
 }
 
 func NewApplication() *Application {
+	return NewApplicationWithInMemoryRegistry()
+}
+
+func NewApplicationWithInMemoryRegistry() *Application {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
 	registry := registry.NewRegistry(logger)
+	return newApplication(logger, registry)
+}
+
+func NewApplicationWithPostgreSQL(databaseURL string) (*Application, error) {
+	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
+	registry, err := registry.NewPostgreSQLRegistry(databaseURL, logger)
+	if err != nil {
+		return nil, err
+	}
+	return newApplication(logger, registry), nil
+}
+
+func newApplication(logger *slog.Logger, reg RegistryInterface) *Application {
 
 	// Create context for the application lifecycle
 	ctx, cancel := context.WithCancel(context.Background())
@@ -48,8 +77,8 @@ func NewApplication() *Application {
 		Client: &http.Client{
 			Timeout: 10 * time.Second,
 		},
-		Registry:       registry,
-		HealthMonitor:  NewHealthMonitor(registry, logger),
+		Registry:       reg,
+		HealthMonitor:  NewHealthMonitor(reg, logger),
 		CircuitBreaker: NewCircuitBreakerManager(logger),
 		ctx:            ctx,
 		cancelFunc:     cancel,
