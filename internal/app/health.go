@@ -87,7 +87,7 @@ func (hm *HealthMonitor) checkAllServers(ctx context.Context) {
 		hm.logger.Error("failed to get servers for health check", "error", err)
 		return
 	}
-	
+
 	if len(servers) == 0 {
 		return
 	}

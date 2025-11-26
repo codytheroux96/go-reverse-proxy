@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lib/pq"
 	"github.com/codytheroux96/go-reverse-proxy/internal/db"
+	"github.com/lib/pq"
 )
 
 type PostgreSQLRegistry struct {
@@ -40,10 +40,10 @@ func NewPostgreSQLRegistry(databaseURL string, logger *slog.Logger) (*PostgreSQL
 
 func (r *PostgreSQLRegistry) Register(s Server) error {
 	ctx := context.Background()
-	
+
 	// Convert []string to pq.StringArray for PostgreSQL
 	prefixes := pq.StringArray(s.Prefixes)
-	
+
 	service, err := r.queries.RegisterService(ctx, db.RegisterServiceParams{
 		Name:     s.Name,
 		BaseUrl:  s.BaseURL,
@@ -61,7 +61,7 @@ func (r *PostgreSQLRegistry) Register(s Server) error {
 
 func (r *PostgreSQLRegistry) Deregister(name string) error {
 	ctx := context.Background()
-	
+
 	err := r.queries.DeleteService(ctx, name)
 	if err != nil {
 		r.logger.Error("Failed to deregister service", "error", err, "service", name)
@@ -74,7 +74,7 @@ func (r *PostgreSQLRegistry) Deregister(name string) error {
 
 func (r *PostgreSQLRegistry) GetServers() ([]Server, error) {
 	ctx := context.Background()
-	
+
 	services, err := r.queries.GetAllServices(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get services: %w", err)
@@ -99,7 +99,7 @@ func (r *PostgreSQLRegistry) GetServers() ([]Server, error) {
 
 func (r *PostgreSQLRegistry) GetServer(name string) (*Server, error) {
 	ctx := context.Background()
-	
+
 	service, err := r.queries.GetService(ctx, name)
 	if err != nil {
 		if err == sql.ErrNoRows {
@@ -125,7 +125,7 @@ func (r *PostgreSQLRegistry) GetServer(name string) (*Server, error) {
 
 func (r *PostgreSQLRegistry) ServersForPath(requestPath string) (string, []Server, bool) {
 	ctx := context.Background()
-	
+
 	// Get all services and find the longest prefix match
 	services, err := r.queries.GetAllServices(ctx)
 	if err != nil {
